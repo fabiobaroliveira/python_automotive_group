@@ -1,78 +1,54 @@
-import altair as alt
 import pandas as pd
 import streamlit as st
 
-from utils import carregar_csv, filtrar, moeda, numero
+import dados
+from utils import barras, cabecalho, filtrar, metricas, moeda, numero, pct, recomendacao, rodape
 
-st.set_page_config(page_title="Python Cars 🐍", layout="wide")
-st.title("🚗 Python Cars: vendas de seminovos")
+st.set_page_config(page_title="Seminovos | Python AG", layout="wide")
+cabecalho("🚗 Seminovos", "quanto o estoque parado custa em margem?")
 
-df = carregar_csv("vendas_loja_seminovos.csv", sep=";", decimal=",", parse_dates=["Data_venda"]).copy()
-df["Marca"] = df["Marca"].replace({"Volskwagen": "Volkswagen"})
-# A coluna Lucro mistura ponto e vírgula no arquivo, então é recalculada
-df["Lucro"] = df["Valor_venda"] - df["Custo_aquisicao"] - df["Custo_reparos"]
-
-st.sidebar.header("Filtros")
-df = filtrar(df, {"Marca": "Marca", "Modelo": "Modelo", "Estado": "Estado", "Origem_lead": "Origem do lead"})
-
-# Venda cancelada não gera receita: fica fora dos KPIs e vira indicador próprio
-vendas = df[df["Status_pagamento"] != "Cancelado"]
+df = filtrar(st.cache_data(dados.seminovos)(),
+             {"marca": "Marca", "modelo": "Modelo", "estado": "Estado", "canal": "Canal"})
+vendas = df[df["status"] != "Cancelado"].copy()
 if vendas.empty:
-    st.warning("Nenhuma venda para os filtros escolhidos.")
+    st.warning("Só há vendas canceladas nesse recorte.")
     st.stop()
 
-receita = vendas["Valor_venda"].sum()
-lucro = vendas["Lucro"].sum()
-atraso = (vendas["Status_pagamento"] == "Em Atraso").mean()
-cancelamento = (df["Status_pagamento"] == "Cancelado").mean()
+receita, lucro = vendas["valor_venda"].sum(), vendas["lucro"].sum()
+metricas([
+    ("Veículos vendidos", numero(len(vendas)), "Exclui vendas canceladas"),
+    ("Receita", moeda(receita), None),
+    ("Margem bruta", pct(lucro / receita), "(venda - aquisição - reparos) / venda"),
+    ("Dias em estoque (mediana)", numero(vendas["dias_estoque"].median()), None),
+    ("Pagamentos em atraso", pct((vendas["status"] == "Em atraso").mean()), None),
+    ("Vendas canceladas", pct((df["status"] == "Cancelado").mean()), None),
+])
 
-linha1 = st.columns(3)
-linha1[0].metric("Veículos vendidos", numero(len(vendas)))
-linha1[1].metric("Receita", moeda(receita))
-linha1[2].metric("Margem bruta", f"{numero(lucro / receita * 100, 1)}%", help="(venda - aquisição - reparos) / venda")
-linha2 = st.columns(3)
-linha2[0].metric("Dias em estoque (mediana)", numero(vendas["Dias_estoque"].median()))
-linha2[1].metric("Pagamentos em atraso", f"{numero(atraso * 100, 1)}%")
-linha2[2].metric("Vendas canceladas", f"{numero(cancelamento * 100, 1)}%")
+FAIXAS = ["0-60 dias", "61-90 dias", "91-120 dias", "120+ dias"]
+vendas["faixa"] = pd.cut(vendas["dias_estoque"], [0, 60, 90, 120, float("inf")], labels=FAIXAS).astype(str)
+faixa = vendas.groupby("faixa")[["lucro", "valor_venda"]].sum().reindex(FAIXAS).dropna()
+faixa["margem"] = faixa["lucro"] / faixa["valor_venda"] * 100
+barras(faixa.reset_index(), "faixa", "margem", "Margem bruta (%) por tempo em estoque", ordem=FAIXAS)
 
+por_marca = vendas.groupby("marca", as_index=False)["lucro"].sum()
+barras(por_marca, "marca", "lucro", "Lucro bruto por marca (R$)")
 
-def barras(dados, categoria, valor, titulo):
-    """Gráfico de barras horizontais, ordenado do maior para o menor."""
-    st.subheader(titulo)
-    st.altair_chart(
-        alt.Chart(dados).mark_bar(color="#494C3A").encode(
-            x=alt.X(f"{valor}:Q", title=None),
-            y=alt.Y(f"{categoria}:N", sort="-x", title=None),
-            tooltip=[categoria, alt.Tooltip(f"{valor}:Q", format=",.0f")],
-        ),
-        width="stretch",
+novos = vendas[vendas["dias_estoque"] <= 60]
+parados = vendas[vendas["dias_estoque"] > 90]
+if len(novos) and len(parados):
+    margem_nova = novos["lucro"].sum() / novos["valor_venda"].sum()
+    perda = margem_nova * parados["valor_venda"].sum() - parados["lucro"].sum()
+    recomendacao(
+        f"{pct(len(parados) / len(vendas))} das vendas saíram com mais de 90 dias de estoque. "
+        f"Com a margem dos carros vendidos em até 60 dias ({pct(margem_nova)}), "
+        f"elas teriam gerado cerca de {moeda(perda)} a mais. "
+        "Ação: revisar preço aos 60 dias, antes de a margem cair."
     )
+else:
+    st.info("O recorte não tem volume nas duas faixas de estoque para comparar.")
 
-
-aba_marca, aba_estoque, aba_canal = st.tabs(["Marcas e modelos", "Estoque", "Canais"])
-
-with aba_marca:
-    por_marca = vendas.groupby("Marca", as_index=False).agg(Lucro=("Lucro", "sum"))
-    barras(por_marca, "Marca", "Lucro", "Lucro bruto por marca (R$)")
-    por_modelo = vendas.groupby("Modelo", as_index=False).agg(Unidades=("ID", "count")).nlargest(10, "Unidades")
-    barras(por_modelo, "Modelo", "Unidades", "10 modelos mais vendidos")
-
-with aba_estoque:
-    faixas = ["0-90", "91-180", "181-365", "365+"]
-    limites = [0, 90, 180, 365, float("inf")]
-    idade = vendas.assign(Faixa=lambda d: pd.cut(d["Dias_estoque"], limites, labels=faixas).astype(str))
-    margem = idade.groupby("Faixa")[["Lucro", "Valor_venda"]].sum()
-    margem["Margem (%)"] = (margem["Lucro"] / margem["Valor_venda"] * 100).round(1)
-    margem["Veículos"] = idade["Faixa"].value_counts()
-    st.subheader("Tempo em estoque até a venda (dias)")
-    st.dataframe(margem.reindex(faixas)[["Veículos", "Margem (%)"]].dropna(), width="stretch")
-
-with aba_canal:
-    canal = vendas.groupby("Origem_lead", as_index=False).agg(
-        Vendas=("ID", "count"), Lucro_medio=("Lucro", "mean"), NPS_medio=("NPS_cliente", "mean")
-    )
-    barras(canal, "Origem_lead", "Lucro_medio", "Lucro médio por venda e canal (R$)")
-    st.dataframe(canal.sort_values("Vendas", ascending=False).round(1), hide_index=True, width="stretch")
-
-st.markdown("---")
-st.caption("Python Cars 🐍 | Dados fictícios gerados para fins didáticos")
+rodape([
+    "A queda de preço após 60 dias (0,05% ao dia) é uma regra do gerador, não um achado.",
+    "O valor perdido é um teto: não considera custo de repor estoque nem mix diferente entre faixas.",
+    "Não inclui custo financeiro do capital parado, impostos ou comissão.",
+])

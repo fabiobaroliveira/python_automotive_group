@@ -1,5 +1,4 @@
 pandas
+numpy
 streamlit>=1.50
-faker
-plotly
 altair

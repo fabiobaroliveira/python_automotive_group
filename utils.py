@@ -1,34 +1,70 @@
-"""Funções compartilhadas entre as páginas do app."""
-from pathlib import Path
-
-import pandas as pd
+"""Funções de interface compartilhadas entre as páginas."""
+import altair as alt
 import streamlit as st
 
-PASTA_DADOS = Path(__file__).parent / "pages"
+COR = "#494C3A"
+MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
 
 
-@st.cache_data
-def carregar_csv(nome, **opcoes):
-    """Lê um CSV do próprio repositório (não depende de baixar do GitHub)."""
-    return pd.read_csv(PASTA_DADOS / nome, **opcoes)
+def cabecalho(titulo, pergunta):
+    st.title(titulo)
+    st.markdown(f"**Pergunta de negócio:** {pergunta}")
 
 
 def filtrar(df, filtros):
-    """Cria um multiselect por coluna na barra lateral. Vazio significa 'todos'."""
+    """Um multiselect por coluna na barra lateral. Vazio significa 'todos'."""
+    st.sidebar.header("Filtros")
     for coluna, rotulo in filtros.items():
-        escolha = st.sidebar.multiselect(rotulo, sorted(df[coluna].unique()))
+        escolha = st.sidebar.multiselect(rotulo, sorted(df[coluna].unique()), placeholder="Todos")
         if escolha:
             df = df[df[coluna].isin(escolha)]
+    if df.empty:
+        st.warning("Nenhum registro para os filtros escolhidos.")
+        st.stop()
     return df
 
 
 def numero(valor, casas=0):
-    """Formata no padrão brasileiro: 1.234,56"""
+    """Padrão brasileiro: 1.234,56"""
     return f"{valor:,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def moeda(valor):
-    """Formata em reais, abreviando milhões."""
     if abs(valor) >= 1_000_000:
         return f"R$ {numero(valor / 1_000_000, 1)} mi"
     return f"R$ {numero(valor)}"
+
+
+def pct(fracao):
+    return f"{numero(fracao * 100, 1)}%"
+
+
+def metricas(itens, por_linha=3):
+    """Recebe uma lista de (rótulo, valor, explicação)."""
+    for i in range(0, len(itens), por_linha):
+        for coluna, (rotulo, valor, ajuda) in zip(st.columns(por_linha), itens[i:i + por_linha]):
+            coluna.metric(rotulo, valor, help=ajuda)
+
+
+def barras(dados, categoria, valor, titulo, ordem="-x"):
+    st.subheader(titulo)
+    st.altair_chart(
+        alt.Chart(dados).mark_bar(color=COR).encode(
+            x=alt.X(f"{valor}:Q", title=None),
+            y=alt.Y(f"{categoria}:N", sort=ordem, title=None),
+            tooltip=[categoria, alt.Tooltip(f"{valor}:Q", format=",.1f")],
+        ),
+        width="stretch",
+    )
+
+
+def recomendacao(texto):
+    st.subheader("Recomendação")
+    # "$" é escapado para o Streamlit não interpretar como fórmula
+    st.info(texto.replace("$", "\\$"))
+
+
+def rodape(premissas):
+    with st.expander("Premissas e limitações"):
+        st.markdown("\n".join(f"- {p}" for p in premissas))
+    st.caption("Python Automotive Group 🐍 | Dados fictícios gerados no próprio código")

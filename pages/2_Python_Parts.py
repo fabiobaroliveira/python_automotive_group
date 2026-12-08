@@ -1,78 +1,52 @@
 import streamlit as st
-import pandas as pd
-import altair as alt
 
-# Configuração
-st.set_page_config(page_title="Python Parts 🐍", layout="wide")
-st.title('📦 Resumo - Vendas de Acessórios')
+import dados
+from utils import COR, MESES, barras, cabecalho, filtrar, metricas, moeda, numero, pct, recomendacao, rodape
 
-@st.cache_data
-def load_data():
-    url = "https://raw.githubusercontent.com/fabiobaroliveira/python_automotive_group/main/pages/vendas_acessorios_fake.csv"
-    df = pd.read_csv(url, parse_dates=["data_venda"])
-    df["receita"] = df["quantidade"] * df["preco_unitario"]
-    df["lucro"] = df["receita"] - (df["quantidade"] * df["custo_unitario"])
-    df["mes"] = df["data_venda"].dt.to_period("M").astype(str)
-    return df.sort_values("data_venda")
+st.set_page_config(page_title="Acessórios | Python AG", layout="wide")
+cabecalho("📦 Acessórios", "quais produtos e canais geram lucro, não só receita?")
 
-df = load_data()
+df = filtrar(st.cache_data(dados.acessorios)(), {"produto": "Produto", "canal": "Canal", "estado": "Estado"})
 
-# Sidebar
-st.sidebar.title("Filtros")
-periodo = st.sidebar.selectbox(
-    "Período", 
-    options=["Todo o período", "Último mês", "Últimos 3 meses", "Últimos 6 meses", "Último ano"]
+receita, lucro = df["receita"].sum(), df["lucro"].sum()
+metricas([
+    ("Receita", moeda(receita), None),
+    ("Lucro bruto", moeda(lucro), None),
+    ("Margem bruta", pct(lucro / receita), "Lucro bruto / receita"),
+    ("Unidades", numero(df["quantidade"].sum()), None),
+])
+
+
+def resumo(coluna):
+    r = df.groupby(coluna)[["receita", "lucro"]].sum()
+    r["margem"] = r["lucro"] / r["receita"] * 100
+    return r.reset_index()
+
+
+produto, canal = resumo("produto"), resumo("canal")
+barras(produto, "produto", "lucro", "Lucro bruto por produto (R$)")
+barras(produto, "produto", "margem", "Margem (%) por produto")
+barras(canal, "canal", "margem", "Margem (%) por canal")
+
+st.subheader("Receita por mês (R$)")
+mensal = df.groupby(df["data"].dt.month)["receita"].sum()
+mensal.index = [MESES[m - 1] for m in mensal.index]
+st.line_chart(mensal.reset_index(), x="index", y="receita", x_label="", y_label="", color=COR)
+
+maior_receita = produto.loc[produto["receita"].idxmax()]
+maior_margem = produto.loc[produto["margem"].idxmax()]
+texto = (
+    f"**{maior_receita['produto']}** lidera a receita, com margem de {pct(maior_receita['margem'] / 100)}. "
+    f"**{maior_margem['produto']}** tem a maior margem ({pct(maior_margem['margem'] / 100)}). "
+    "Ação: oferecer o item de maior margem junto na venda do item de maior receita."
 )
+if len(canal) > 1:
+    pior = canal.loc[canal["margem"].idxmin()]
+    texto += f" Revisar a política de desconto do canal **{pior['canal']}**, o de menor margem."
+recomendacao(texto)
 
-mes_options = {
-    "Todo o período": df["mes"].unique(),
-    "Último mês": [df["mes"].max()],
-    "Últimos 3 meses": df["mes"].unique()[-3:],
-    "Últimos 6 meses": df["mes"].unique()[-6:],
-    "Último ano": df["mes"].unique()[-12:]
-}
-mes = mes_options[periodo]
-
-regiao = st.sidebar.multiselect(
-    "Região", 
-    options=df["regiao"].unique(), 
-    default=df["regiao"].unique()
-)
-canal = st.sidebar.multiselect(
-    "Canal de Venda", 
-    options=df["canal_venda"].unique(), 
-    default=df["canal_venda"].unique()
-)
-
-# Filtros
-df_filtrado = df[df["regiao"].isin(regiao) & df["canal_venda"].isin(canal) & df["mes"].isin(mes)]
-
-# Métricas
-col1, col2, col3 = st.columns(3)
-with col1:
-    st.metric("Receita Total", f"R$ {df_filtrado['receita'].sum():,.2f}")
-with col2:
-    st.metric("Lucro Bruto", f"R$ {df_filtrado['lucro'].sum():,.2f}")
-with col3:
-    st.metric("Quantidade Vendida", int(df_filtrado["quantidade"].sum()))
-
-# Gráficos
-st.subheader("📈 Receita por Mês")
-receita_mes = df_filtrado.groupby("mes")["receita"].sum().reset_index()
-st.altair_chart(
-    alt.Chart(receita_mes).mark_line().encode(
-        x="mes:T",
-        y="receita:Q"
-    ), use_container_width=True
-)
-
-st.subheader("🏆 Top Produtos")
-top_produtos = df_filtrado.groupby("produto_nome")["receita"].sum().nlargest(5)
-st.dataframe(
-    top_produtos.reset_index().style.format({"receita": "R$ {:.2f}"}),
-    hide_index=True
-)
-
-# Rodapé
-st.markdown("---")
-st.markdown("Python Parts 🐍 - Dados fictícios para fins didáticos")
+rodape([
+    "O desconto maior no e-commerce e o custo de cada produto são regras do gerador.",
+    "A margem não considera frete, instalação, impostos ou comissão.",
+    "A venda combinada é uma hipótese e precisaria de teste antes de virar meta.",
+])
