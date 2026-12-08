@@ -1,4 +1,5 @@
 pandas
-streamlit
+streamlit>=1.50
 faker
 plotly
+altair

@@ -46,6 +46,7 @@ def load_initial_data():
     agendamentos_df = safe_astype(agendamentos_df, "id_agendamento", int)
     agendamentos_df = safe_astype(agendamentos_df, "id_veiculo", "Int64")
     agendamentos_df = safe_astype(agendamentos_df, "valor", float)
+    agendamentos_df["valor"] = agendamentos_df["valor"] / 100  # o CSV grava em centavos
 
     if "observacoes" not in agendamentos_df.columns:
         agendamentos_df["observacoes"] = ""
